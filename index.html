@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#121316">
+<title>PC Co-Driver Timer</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PC Timer">
+<style>
+/* VOICE: cockpit instrument — terse, legible at arm's length in a moving car
+   IDEA: a rally timing board / roadbook strip: one leg at a time, big numbers
+   PICTURE: the live countdown with a draining bar, then a huge tap pad
+   COLOUR and TYPE: charcoal cockpit, white numerals, signal yellow for the last second, green/red for deviation; Barlow Condensed
+   LAYOUT: one column, phone first: sections, countdown, tap pad, controls, leg log */
+:root{color-scheme:dark;--bg:#121316;--panel:#1c1e23;--line:#2c2f36;--ink:#f4f4f1;--dim:#8d929c;--yel:#ffd400;--grn:#35d07f;--amb:#ffab2e;--red:#ff4d4d}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 -apple-system,system-ui,sans-serif;overflow-x:clip}
+body{padding:env(safe-area-inset-top) max(14px,env(safe-area-inset-right)) calc(20px + env(safe-area-inset-bottom)) max(14px,env(safe-area-inset-left));max-width:620px;margin:auto}
+.num,h1,.chip,#tap,.big{font-family:"Avenir Next Condensed","Roboto Condensed","Arial Narrow",system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header{display:flex;align-items:center;justify-content:space-between;padding:12px 0 8px}
+h1{font-size:24px;margin:0;font-weight:700;letter-spacing:.02em}
+h1 span{color:var(--yel)}
+button{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:12px;min-height:44px;padding:0 14px;cursor:pointer}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--yel);outline-offset:2px}
+#chips{display:flex;gap:8px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.chip{flex:none;font-size:19px;font-weight:600;padding:0 16px}
+.chip.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.chip.shake{animation:sh .3s}
+@keyframes sh{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+#board{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:14px 16px 16px;margin-top:6px}
+.legline{display:flex;justify-content:space-between;gap:10px;align-items:baseline;color:var(--dim);font-size:15px}
+#leg{font-family:"Avenir Next Condensed","Roboto Condensed","Arial Narrow",system-ui;font-size:30px;font-weight:700;color:var(--ink);line-height:1.1}
+#leg small{font-size:20px;color:var(--dim);font-weight:500}
+.big{font-size:clamp(96px,32vw,170px);font-weight:700;line-height:.95;text-align:center;margin:8px 0 4px;transition:color .1s}
+.big.warn{color:var(--yel)}.big.over{color:var(--red)}.big.idle{color:#4a4e57}
+#prec{text-align:center;color:var(--dim);font-size:16px;min-height:24px;margin-bottom:8px}
+#bar{height:12px;background:#2a2d33;border-radius:6px;overflow:hidden}
+#fill{height:100%;width:100%;background:var(--ink);border-radius:6px}
+#fill.warn{background:var(--yel)}
+.meta{display:flex;justify-content:space-between;margin-top:10px;color:var(--dim);font-size:15px}
+.meta b{color:var(--ink);font-weight:600}
+#tap{display:block;width:100%;height:clamp(150px,28vh,230px);margin-top:12px;border-radius:22px;border:0;background:var(--yel);color:#121316;font-size:40px;font-weight:700;line-height:1.05;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#tap small{display:block;font:500 16px -apple-system,system-ui,sans-serif;margin-top:6px;opacity:.75}
+#tap:active{transform:scale(.985);filter:brightness(.9)}
+#tap.done{background:#2a2d33;color:var(--dim)}
+.ctrl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+#reset{position:relative;overflow:hidden}
+#reset i{position:absolute;inset:0;background:rgba(255,77,77,.35);transform:scaleX(0);transform-origin:left}
+#reset.hold i{transform:scaleX(1);transition:transform .6s linear}
+#next{display:none;width:100%;margin-top:10px;background:var(--ink);color:var(--bg);font-weight:600}
+h2{font:600 15px -apple-system,system-ui,sans-serif;color:var(--dim);margin:22px 0 6px}
+#log{list-style:none;margin:0;padding:0}
+#log li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:12px;align-items:baseline;padding:10px 2px;border-bottom:1px solid var(--line)}
+#log .to{font:600 20px "Avenir Next Condensed","Arial Narrow",system-ui}#log .to span{font:400 14px -apple-system,system-ui,sans-serif;color:var(--dim);margin-left:6px}
+#log .act{color:var(--dim);font-size:15px;white-space:nowrap}
+#log .dev{font:700 20px "Avenir Next Condensed","Arial Narrow",system-ui;white-space:nowrap;text-align:right;min-width:4.2em}
+.g{color:var(--grn)}.a{color:var(--amb)}.r{color:var(--red)}.d{color:var(--dim)}
+#empty{color:var(--dim);font-size:15px;padding:8px 2px}
+#toast{position:fixed;left:50%;bottom:calc(24px + env(safe-area-inset-bottom));transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;opacity:0;pointer-events:none;transition:opacity .2s;max-width:90vw;text-align:center}
+#toast.on{opacity:1}
+#sheet{position:fixed;inset:0;background:var(--bg);overflow-y:auto;display:none;padding:env(safe-area-inset-top) 16px 40px;z-index:5}
+#sheet.on{display:block}
+#sheet .in{max-width:620px;margin:auto}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+.row label{flex:1}.row small{display:block;color:var(--dim);font-size:14px}
+input,select{font:16px -apple-system,system-ui,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:44px;padding:0 10px}
+input[type=checkbox]{width:26px;height:26px;min-height:0;accent-color:var(--yel)}
+input[type=range]{padding:0;accent-color:var(--yel)}
+.sec{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px;margin-top:12px}
+.sec .hd{display:flex;gap:8px}.sec .hd input{flex:1;font-weight:600}
+.lt{width:100%;border-collapse:collapse;margin-top:8px}
+.lt th{font:500 13px -apple-system,system-ui,sans-serif;color:var(--dim);text-align:left;padding:2px 4px}
+.lt td{padding:3px 4px}.lt input{width:100%;text-align:right}.lt td:first-child input{text-align:left}
+.lt button{min-height:40px;padding:0 10px;color:var(--red)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+.note{color:var(--dim);font-size:14px;margin-top:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>PC <span>CO-DRIVER</span> TIMER</h1>
+  <button id="gear" aria-label="Settings">Settings</button>
+</header>
+<nav id="chips" aria-label="Sections"></nav>
+
+<section id="board" aria-live="off">
+  <div class="legline"><div id="leg"></div><div id="legn" class="num"></div></div>
+  <div id="big" class="big idle">5</div>
+  <div id="prec" class="num"></div>
+  <div id="bar"><div id="fill"></div></div>
+  <div class="meta"><span id="then"></span><span>Section <b id="elapsed" class="num">0:00.0</b></span></div>
+</section>
+
+<button id="tap"></button>
+<button id="next"></button>
+<div class="ctrl">
+  <button id="undo">Undo tap</button>
+  <button id="reset"><i></i><span>Hold to reset</span></button>
+  <button id="test">Test sound</button>
+</div>
+
+<h2>Crossings — actual vs target</h2>
+<ul id="log"></ul>
+<div id="empty">Tap the yellow pad as the car crosses START. Each later tap marks the car crossing the next PC.</div>
+
+<div id="sheet" role="dialog" aria-label="Settings"><div class="in">
+  <header><h1>Settings</h1><button id="close">Done</button></header>
+  <div class="row"><label for="sAuto">Auto-continue<small>If you don't tap, the next leg starts exactly at zero. A tap within the grace window after zero re-syncs to the real crossing.</small></label><input type="checkbox" id="sAuto"></div>
+  <div class="row"><label for="sGrace">Grace window<small>Seconds after zero a late tap still counts for the point just passed</small></label><input type="number" id="sGrace" min="0" max="5" step="0.1" style="width:80px"></div>
+  <div class="row"><label for="sCross">Start the count on the crossing<small>Off: one call per second with “1” on the crossing, so each leg is the exact sheet time. On: the top number is called the instant the car crosses the previous point, so each leg runs 1 s shorter than the sheet.</small></label><input type="checkbox" id="sCross"></div>
+  <div class="row"><label for="sLead">Count beeps<small>Short beep on each call, long high beep on “1” = crossing</small></label>
+    <select id="sLead"><option value="3">Last 3 s</option><option value="5">Last 5 s</option><option value="99">Every second</option></select></div>
+  <div class="row"><label for="sVol">Volume</label><input type="range" id="sVol" min="0.1" max="1" step="0.05" style="width:45%"></div>
+  <div class="row"><label for="sWarn">Yellow display in last second</label><input type="checkbox" id="sWarn"></div>
+  <h2>Sections and legs</h2>
+  <div id="eds"></div>
+  <div class="btns"><button id="addSec">Add section</button><button id="defaults">Restore sheet times</button></div>
+  <p class="note">Space or Enter also triggers a tap, so a Bluetooth page-turner or keyboard remote works. iPhone: beeps are set to play even with the silent switch on; if you hear nothing, turn the switch off and raise the media volume. Keep this page in front: the screen is kept awake while timing.</p>
+</div></div>
+<div id="toast"></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d}catch(e){return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
+
+const A=[[25,5],[25,6],[25,5],[50,8],[30,6],[30,6],[40,7],[30,6],[40,7]];
+const B=[[20,4],[25,5],[30,7],[25,6],[25,5]];
+const mk=(name,first,arr)=>({name,legs:arr.map(([m,s],i)=>({to:'PC'+(first+i),m,s}))});
+const defaults=()=>[mk('PC1–9',1,A),mk('PC10–14',10,B),mk('PC15–23',15,A),mk('PC24–28',24,B)];
+
+let sections=store.get('pc.sections',null)||defaults();
+const settings=Object.assign({cross:false,auto:true,grace:1.5,lead:5,vol:0.85,warn:true,sec:0},store.get('pc.settings',{}));
+if(settings.sec>=sections.length)settings.sec=0;
+const save=()=>{store.set('pc.sections',sections);store.set('pc.settings',settings)};
+
+/* ---------- audio ---------- */
+let ctx=null,master=null,silent=null,nodes=[];
+function silentURL(){const n=4000,b=new ArrayBuffer(44+n*2),v=new DataView(b);const w=(o,s)=>[...s].forEach((c,i)=>v.setUint8(o+i,c.charCodeAt(0)));
+  w(0,'RIFF');v.setUint32(4,36+n*2,true);w(8,'WAVEfmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,8000,true);v.setUint32(28,16000,true);v.setUint16(32,2,true);v.setUint16(34,16,true);w(36,'data');v.setUint32(40,n*2,true);
+  return URL.createObjectURL(new Blob([b],{type:'audio/wav'}))}
+function ensureAudio(){
+  try{
+    if(!ctx){
+      try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}
+      try{silent=new Audio(silentURL());silent.loop=true;silent.play().catch(()=>{})}catch(e){}
+      const AC=window.AudioContext||window.webkitAudioContext;ctx=new AC();
+      master=ctx.createGain();master.gain.value=settings.vol;master.connect(ctx.destination);
+    }
+    if(ctx.state!=='running')ctx.resume();
+  }catch(e){}
+}
+const toCtx=p=>ctx.currentTime+(p-performance.now())/1000;
+function beep(at,f,dur,gain){
+  const o=ctx.createOscillator(),g=ctx.createGain();o.type='square';o.frequency.value=f;
+  g.gain.setValueAtTime(0,at);g.gain.linearRampToValueAtTime(gain,at+.004);g.gain.setValueAtTime(gain,at+dur-.02);g.gain.linearRampToValueAtTime(0,at+dur);
+  o.connect(g);g.connect(master);o.start(at);o.stop(at+dur+.03);return{g,at}}
+function cancelFuture(){if(!ctx)return;const t=ctx.currentTime+.05;nodes=nodes.filter(n=>{if(n.at>t){try{n.g.disconnect()}catch(e){}return false}return n.at>ctx.currentTime-1})}
+/* calls: n = T..1, "1" is the crossing. Call n sounds at D-(n-1) s after the leg starts */
+const dur=lg=>Math.max(.5,lg.s-(settings.cross?1:0));
+function scheduleLeg(start,lg){
+  if(!ctx)return;cancelFuture();
+  const now=performance.now(),D=dur(lg),top=Math.min(settings.lead,Math.ceil(lg.s));
+  for(let n=top;n>=1;n--){const off=D-(n-1);if(off<.05)continue;const p=start+off*1000;if(p<now-5)continue;
+    nodes.push(n===1?beep(toCtx(p),2200,.42,.5):beep(toCtx(p),1100,.09,.32))}
+}
+function click(){if(ctx)beep(ctx.currentTime+.001,700,.03,.25);try{navigator.vibrate&&navigator.vibrate(25)}catch(e){}}
+
+/* ---------- wake lock ---------- */
+let lock=null;
+async function wake(){try{if('wakeLock' in navigator&&!lock){lock=await navigator.wakeLock.request('screen');lock.addEventListener('release',()=>lock=null)}}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&run.leg>=0&&!run.done)wake()});
+
+/* ---------- run state ---------- */
+let run,hist=[];
+function newRun(){run={sec:settings.sec,leg:-1,legStart:0,secStart:0,results:[],autoAt:null,done:false};hist=[]}
+const legs=()=>sections[run.sec].legs;
+const from=i=>i===0?'START':legs()[i-1].to;
+
+function startLeg(i,at){run.leg=i;run.legStart=at;scheduleLeg(at,legs()[i])}
+function closeLeg(at,auto){
+  const L=legs(),lg=L[run.leg],D=dur(lg),actual=(at-run.legStart)/1000;
+  run.results.push({from:from(run.leg),to:lg.to,m:lg.m,target:D,start:run.legStart,actual,dev:actual-D,auto});
+  if(!auto)cancelFuture();
+  run.autoAt=auto?at:null;
+  if(run.leg+1<L.length)startLeg(run.leg+1,at);else{run.done=true;run.leg=L.length}
+}
+function tap(){
+  ensureAudio();const now=performance.now();
+  if(!legs().length){toast('This section has no legs');return}
+  const snap=JSON.stringify(run);
+  if(run.leg===-1){run.secStart=now;startLeg(0,now);wake()}
+  else if(run.autoAt!==null&&now>=run.autoAt&&now-run.autoAt<=settings.grace*1000){
+    const r=run.results[run.results.length-1];r.actual=(now-r.start)/1000;r.dev=r.actual-r.target;r.auto=false;run.autoAt=null;
+    if(!run.done)startLeg(run.leg,now);
+  }
+  else if(run.done){return}
+  else closeLeg(now,false);
+  hist.push(snap);click();render();
+}
+function undo(){
+  if(!hist.length){toast('Nothing to undo');return}
+  run=JSON.parse(hist.pop());
+  if(ctx){cancelFuture();if(run.leg>=0&&!run.done)scheduleLeg(run.legStart,legs()[run.leg])}
+  render();toast('Last tap undone');
+}
+
+/* ---------- render ---------- */
+const fmt=s=>{const m=Math.floor(s/60),r=s-m*60;return m+':'+(r<10?'0':'')+r.toFixed(1)};
+const sign=d=>(d>=0?'+':'−')+Math.abs(d).toFixed(2);
+const cls=d=>{const a=Math.abs(d);return a<=.1?'g':a<=.3?'a':'r'};
+function render(){
+  $('chips').innerHTML=sections.map((s,i)=>`<button class="chip${i===run.sec?' on':''}" data-i="${i}">${esc(s.name)}</button>`).join('');
+  const L=legs(),tapEl=$('tap');
+  if(run.done){
+    tapEl.className='done';tapEl.innerHTML=`SECTION DONE<small>${run.autoAt!==null?'Late tap still counts for '+esc(L[L.length-1].to):'Choose the next section or reset'}</small>`;
+  }else if(run.leg===-1){
+    tapEl.className='';tapEl.innerHTML=`TAP AT START<small>${L.length?'First leg: '+esc(L[0].to)+' in '+L[0].s+' s':''}</small>`;
+  }else{
+    tapEl.className='';tapEl.innerHTML=`TAP AT ${esc(L[run.leg].to)}<small>Tap the moment the car crosses</small>`;
+  }
+  const nx=run.sec+1<sections.length;
+  $('next').style.display=run.done&&nx?'block':'none';
+  if(nx)$('next').textContent='Next section: '+sections[run.sec+1].name;
+  const R=run.results;
+  $('empty').style.display=R.length?'none':'block';
+  $('log').innerHTML=R.slice().reverse().map(r=>`<li><div class="to">${esc(r.to)}<span>${esc(r.from)} → ${esc(r.to)} · ${esc(r.m)} m · ${esc(r.target)} s</span></div>`+
+    (r.auto?`<div class="act">no tap</div><div class="dev d">auto</div>`:`<div class="act num">${r.actual.toFixed(2)} s</div><div class="dev ${cls(r.dev)}">${sign(r.dev)}</div>`)+`</li>`).join('');
+}
+function live(){
+  const now=performance.now(),L=legs(),big=$('big'),fill=$('fill');
+  if(run.leg>=0&&!run.done&&settings.auto){const end=run.legStart+dur(L[run.leg])*1000;if(now>=end){closeLeg(end,true);render()}}
+  if(run.autoAt!==null&&now-run.autoAt>settings.grace*1000){run.autoAt=null;if(run.done)render()}
+  let txt,c='big',w=100,lg,ln,then='',prec='';
+  if(!L.length){txt='—';c+=' idle';lg='No legs';ln=''}
+  else if(run.leg===-1){const f=L[0];txt=String(Math.ceil(f.s));c+=' idle';lg=`START → ${esc(f.to)} <small>${esc(f.m)} m</small>`;ln=`Leg 1/${L.length}`;then=L[1]?`then ${esc(L[1].to)} · ${L[1].s} s`:''}
+  else if(run.done){txt='✓';c+=' idle';w=0;lg=`${esc(sections[run.sec].name)} complete`;ln='';
+    const t=run.results.filter(r=>!r.auto);then=t.length?`avg error ${(t.reduce((a,r)=>a+Math.abs(r.dev),0)/t.length).toFixed(2)} s`:''}
+  else{const f=L[run.leg],D=dur(f),rem=(run.legStart+D*1000-now)/1000,n=Math.ceil(rem)+1;
+    if(rem>=0){w=rem/D*100;
+      if(run.leg>0&&now-run.legStart<400){txt='1';c+=' warn'}
+      else if(n>Math.ceil(f.s)){txt=String(Math.ceil(f.s));c+=' idle'}else{txt=String(n);if(n<=2&&settings.warn)c+=' warn'}
+      prec=rem.toFixed(2)+' s to crossing'}
+    else{txt='+'+(-rem).toFixed(1);c+=' over';w=0;prec='late — tap when he crosses'}
+    lg=`${esc(from(run.leg))} → ${esc(f.to)} <small>${esc(f.m)} m · ${f.s} s</small>`;ln=`Leg ${run.leg+1}/${L.length}`;
+    const nl=L[run.leg+1];then=nl?`then ${esc(nl.to)} · ${nl.s} s`:'last leg'}
+  if(big.textContent!==txt)big.textContent=txt;if(big.className!==c)big.className=c;
+  fill.style.width=w+'%';fill.className=c.includes('warn')?'warn':'';
+  $('leg').innerHTML=lg;$('legn').textContent=ln;$('then').innerHTML=then;
+  if(run.leg===-1&&L.length)prec='Calls '+Math.ceil(L[0].s)+' → 1 · say “1” as he crosses';
+  if($('prec').textContent!==prec)$('prec').textContent=prec;
+  const el=run.leg===-1?0:(run.done?(run.results.length?run.results[run.results.length-1].start+run.results[run.results.length-1].actual*1000:now)-run.secStart:now-run.secStart)/1000;
+  $('elapsed').textContent=fmt(Math.max(0,el));
+  requestAnimationFrame(live);
+}
+
+/* ---------- toast ---------- */
+let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('on');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('on'),1600)}
+
+/* ---------- events ---------- */
+const running=()=>run.leg>=0&&!run.done;
+$('tap').addEventListener('pointerdown',e=>{e.preventDefault();tap()});
+$('tap').addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' ')e.preventDefault()});
+document.addEventListener('keydown',e=>{
+  if($('sheet').classList.contains('on')||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+  if(e.key===' '||e.key==='Enter'){e.preventDefault();if(!e.repeat)tap()}
+  else if(e.key==='u'||e.key==='Backspace'){e.preventDefault();undo()}
+});
+$('chips').addEventListener('click',e=>{const b=e.target.closest('.chip');if(!b)return;
+  if(running()){b.classList.remove('shake');void b.offsetWidth;b.classList.add('shake');toast('Section running — hold Reset first');return}
+  settings.sec=+b.dataset.i;save();if(ctx)cancelFuture();newRun();render()});
+$('next').addEventListener('click',()=>{settings.sec=run.sec+1;save();newRun();render()});
+$('undo').addEventListener('click',undo);
+$('test').addEventListener('click',()=>{ensureAudio();if(!ctx)return;const t=ctx.currentTime+.05;[0,1,2,3].forEach(k=>nodes.push(beep(t+k,1100,.09,.32)));nodes.push(beep(t+4,2200,.42,.5));toast('Calls 5, 4, 3, 2 — long beep is “1”')});
+let ht;const rs=$('reset');
+const doReset=()=>{if(ctx)cancelFuture();newRun();render();toast('Reset')};
+rs.addEventListener('pointerdown',()=>{if(!running()){doReset();return}rs.classList.add('hold');ht=setTimeout(()=>{rs.classList.remove('hold');doReset()},600)});
+['pointerup','pointerleave','pointercancel'].forEach(ev=>rs.addEventListener(ev,()=>{if(rs.classList.contains('hold')){rs.classList.remove('hold');clearTimeout(ht);toast('Hold to reset')}}));
+
+/* ---------- settings sheet ---------- */
+function eds(){
+  $('eds').innerHTML=sections.map((s,i)=>`<div class="sec" data-s="${i}"><div class="hd"><input data-f="name" value="${esc(s.name)}" aria-label="Section name"><button data-a="delSec">Delete</button></div>
+  <table class="lt"><thead><tr><th>To point</th><th>Metres</th><th>Seconds</th><th></th></tr></thead><tbody>`+
+  s.legs.map((l,j)=>`<tr data-l="${j}"><td><input data-f="to" value="${esc(l.to)}"></td><td><input data-f="m" type="number" inputmode="decimal" value="${esc(l.m)}"></td><td><input data-f="s" type="number" inputmode="decimal" step="0.1" min="0.5" value="${esc(l.s)}"></td><td><button data-a="delLeg" aria-label="Remove leg">✕</button></td></tr>`).join('')+
+  `</tbody></table><div class="btns"><button data-a="addLeg">Add leg</button></div></div>`).join('');
+}
+function openSheet(){
+  if(running()){toast('Hold Reset before editing');return}
+  $('sAuto').checked=settings.auto;$('sCross').checked=settings.cross;$('sGrace').value=settings.grace;$('sLead').value=String(settings.lead);$('sVol').value=settings.vol;$('sWarn').checked=settings.warn;
+  eds();$('sheet').classList.add('on');
+}
+$('gear').addEventListener('click',openSheet);
+$('close').addEventListener('click',()=>{$('sheet').classList.remove('on');if(run.sec>=sections.length){settings.sec=0}save();newRun();render()});
+$('sAuto').addEventListener('change',e=>{settings.auto=e.target.checked;save()});
+$('sCross').addEventListener('change',e=>{settings.cross=e.target.checked;save()});
+$('sGrace').addEventListener('change',e=>{settings.grace=Math.max(0,Math.min(5,+e.target.value||0));save()});
+$('sLead').addEventListener('change',e=>{settings.lead=+e.target.value;save()});
+$('sVol').addEventListener('input',e=>{settings.vol=+e.target.value;if(master)master.gain.value=settings.vol;save()});
+$('sWarn').addEventListener('change',e=>{settings.warn=e.target.checked;save()});
+$('eds').addEventListener('change',e=>{const f=e.target.dataset.f;if(!f)return;const s=sections[+e.target.closest('.sec').dataset.s];
+  if(f==='name'){s.name=e.target.value.trim()||'Section'}else{const l=s.legs[+e.target.closest('tr').dataset.l];
+    if(f==='to')l.to=e.target.value.trim()||'PC';else{const v=+e.target.value;l[f]=f==='s'?Math.max(.5,v||.5):Math.max(0,v||0)}}save()});
+$('eds').addEventListener('click',e=>{const a=e.target.dataset.a;if(!a)return;const si=+e.target.closest('.sec').dataset.s,s=sections[si];
+  if(a==='addLeg'){const last=s.legs[s.legs.length-1],n=last?parseInt(last.to.replace(/\D/g,''))+1:1;s.legs.push({to:'PC'+(isNaN(n)?'':n),m:25,s:5})}
+  if(a==='delLeg')s.legs.splice(+e.target.closest('tr').dataset.l,1);
+  if(a==='delSec'){if(sections.length<2){toast('Keep at least one section');return}sections.splice(si,1);if(settings.sec>=sections.length)settings.sec=0}
+  save();eds()});
+$('addSec').addEventListener('click',()=>{sections.push({name:'Custom',legs:[{to:'PC1',m:25,s:5}]});save();eds()});
+let dArm=0;$('defaults').addEventListener('click',e=>{const now=Date.now();if(now-dArm>2500){dArm=now;e.target.textContent='Tap again to confirm';setTimeout(()=>e.target.textContent='Restore sheet times',2500);return}
+  sections=defaults();settings.sec=0;save();eds();e.target.textContent='Restore sheet times';toast('Sheet times restored')});
+
+newRun();render();requestAnimationFrame(live);
+if('serviceWorker' in navigator){window.addEventListener('load',()=>navigator.serviceWorker.register('sw.js').catch(()=>{}))}
+}
+</script>
+</body>
+</html>
